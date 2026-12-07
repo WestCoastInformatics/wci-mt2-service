@@ -13,7 +13,6 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
 
 import jakarta.ws.rs.core.Response;
 
@@ -78,12 +77,6 @@ public final class BranchService {
 
     /** The app url root. */
     private static Boolean useManageServiceInitials;
-
-    /**
-     * Last branch id issued by this process. A map branch and its edit branch are created in the same millisecond, and Norway's nightly rebase skips a
-     * child whose timestamp matches its parent. Each id is at least one millisecond after the previous one.
-     */
-    private static final AtomicLong LAST_BRANCH_ID_MILLIS = new AtomicLong(0L);
 
     /**
      * Instantiates an empty {@link BranchService}.
@@ -285,19 +278,14 @@ public final class BranchService {
     }
 
     /**
-     * Generate a branch id from a millisecond unix timestamp.
-     *
-     * <p>
-     * Two calls in the same millisecond, such as creating a map branch and its edit branch, receive different ids. Norway's nightly rebase skips a child
-     * branch whose timestamp is the same as its parent's, so those two branches must not share one.
+     * Generate a ID for a branch based on a millisecond unix timestamp.
      *
      * @return the ID for the branch
      */
     public static String generateBranchId() {
 
-        final long now = Instant.now().toEpochMilli();
-        final long branchId = LAST_BRANCH_ID_MILLIS.updateAndGet(previous -> Math.max(now, previous + 1));
-        return Long.toString(branchId);
+        final long unixTime = Instant.now().toEpochMilli();
+        return unixTime + "";
     }
 
     /**
@@ -864,11 +852,45 @@ public final class BranchService {
          *   -- Rebase: a branch needs to be DIVERGED, BEHIND or STALE
          *   -- Promotion: a branch is FORWARD.
          */
+        if (mergeStatus == null) {
+            return false;
+        }
         if (isRebase) {
             return List.of("DIVERGED", "BEHIND", "STALE").contains(mergeStatus.toUpperCase());
         } else {
             return List.of("FORWARD").contains(mergeStatus.toUpperCase());
         }
+    }
+
+    /**
+     * Whether a promotion source must be rebased onto its parent before Snowstorm will accept the promotion.
+     * <p>
+     * {@code DIVERGED} and {@code STALE} mean the parent has moved and the child still has its own content. Promoting without a rebase is rejected, and
+     * skipping the merge leaves that content on the child.
+     *
+     * @param mergeStatus the Snowstorm state of the branch being promoted
+     * @return true when the child has to be rebased first
+     */
+    static boolean promotionRequiresRebaseFirst(final String mergeStatus) {
+
+        if (mergeStatus == null) {
+            return false;
+        }
+        return List.of("DIVERGED", "STALE").contains(mergeStatus.toUpperCase());
+    }
+
+    /**
+     * Whether skipping a promotion would leave content only on the source branch.
+     *
+     * @param mergeStatus the Snowstorm state of the branch being promoted
+     * @return true when the source still has content the parent does not
+     */
+    static boolean promotionContentStillUnpromoted(final String mergeStatus) {
+
+        if (mergeStatus == null) {
+            return false;
+        }
+        return List.of("DIVERGED", "STALE").contains(mergeStatus.toUpperCase());
     }
 
     /**
@@ -1073,9 +1095,25 @@ public final class BranchService {
         boolean jobDone = false;
 
         final String branchToTest = rebase ? targetBranchPath : sourceBranchPath;
-        final String initialBranchStatus = determineBranchStatus(branchToTest);
+        String branchStatus = determineBranchStatus(branchToTest);
 
-        if (!mergeNeeded(initialBranchStatus, rebase)) {
+        // A diverged child still has content the parent does not. Snowstorm will not accept the promotion until the child is rebased, and skipping it here used
+        // to report success, clear the edit branch id, and leave the maps only on the child.
+        if (!rebase && promotionRequiresRebaseFirst(branchStatus)) {
+            LOG.info("Branch {} is {} and cannot be promoted until it is rebased onto {}. Rebasing before promotion.", sourceBranchPath, branchStatus,
+                targetBranchPath);
+            mergeBranch(targetBranchPath, sourceBranchPath, "Rebasing before promotion", true);
+            branchStatus = determineBranchStatus(sourceBranchPath);
+        }
+
+        if (!mergeNeeded(branchStatus, rebase)) {
+            if (!rebase && promotionContentStillUnpromoted(branchStatus)) {
+                final String error = "Refusing to skip promotion of " + sourceBranchPath + " into " + targetBranchPath + ". Source branch state is "
+                    + branchStatus + ", so its content would stay only on the source branch.";
+                LOG.error(error);
+                throw new Exception(error);
+            }
+            LOG.info("Merge not required for source {} to target {} (rebase={}, state={})", sourceBranchPath, targetBranchPath, rebase, branchStatus);
             return;
         }
 
@@ -1084,7 +1122,7 @@ public final class BranchService {
             body.put("commitComment", comment);
         }
 
-        if (rebase && !"BEHIND".equalsIgnoreCase(initialBranchStatus)) {
+        if (rebase && !"BEHIND".equalsIgnoreCase(branchStatus)) {
 
             final String reviewId = mergeRebaseReview(sourceBranchPath, targetBranchPath);
             body.put("reviewId", reviewId);

@@ -51,4 +51,32 @@ public class BranchServiceMergeTest {
         assertFalse(BranchService.isPromotedTargetBranchStateSettled(null));
         assertFalse(BranchService.isPromotedTargetBranchStateSettled(""));
     }
+
+    /**
+     * A child that has moved as well as its parent cannot be promoted until it is rebased. FORWARD is already promotable.
+     */
+    @Test
+    public void divergedOrStalePromotionRequiresRebaseFirst() {
+
+        assertTrue(BranchService.promotionRequiresRebaseFirst("DIVERGED"));
+        assertTrue(BranchService.promotionRequiresRebaseFirst("stale"));
+        assertFalse(BranchService.promotionRequiresRebaseFirst("FORWARD"));
+        assertFalse(BranchService.promotionRequiresRebaseFirst("BEHIND"));
+        assertFalse(BranchService.promotionRequiresRebaseFirst("UP_TO_DATE"));
+        assertFalse(BranchService.promotionRequiresRebaseFirst(null));
+    }
+
+    /**
+     * Skipping a promotion is safe only when the child has nothing the parent lacks. DIVERGED still holds that content.
+     */
+    @Test
+    public void divergedPromotionStillHasUnpromotedContent() {
+
+        assertTrue(BranchService.promotionContentStillUnpromoted("DIVERGED"));
+        assertTrue(BranchService.promotionContentStillUnpromoted("STALE"));
+        assertFalse(BranchService.promotionContentStillUnpromoted("FORWARD"));
+        assertFalse(BranchService.promotionContentStillUnpromoted("BEHIND"));
+        assertFalse(BranchService.promotionContentStillUnpromoted("UP_TO_DATE"));
+        assertFalse(BranchService.promotionContentStillUnpromoted(null));
+    }
 }
