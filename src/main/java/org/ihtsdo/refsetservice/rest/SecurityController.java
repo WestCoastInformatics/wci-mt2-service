@@ -16,6 +16,7 @@ import java.security.SecureRandom;
 import java.util.Base64;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
 import jakarta.ws.rs.core.MediaType;
 
 import org.apache.commons.lang3.StringUtils;
@@ -46,6 +47,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Controller for authentication and user end points. Identity-provider specifics live in {@link SecurityServiceHandler}.
@@ -53,7 +56,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
  * @author Nuno
  *
  */
-@Hidden
+@Tag(name = "security", description = "Security/auth service endpoints")
 @RestController
 @RequestMapping(value = "/", produces = MediaType.APPLICATION_JSON)
 public class SecurityController extends BaseController {
@@ -93,6 +96,7 @@ public class SecurityController extends BaseController {
         @Parameter(name = "userName", description = "User name to authenicate", required = true)
     })
     @RecordMetric
+    @Hidden
     public @ResponseBody ResponseEntity<User> authenticate(@PathVariable(value = "userName") final String userName, final HttpServletRequest request)
         throws Exception {
 
@@ -122,6 +126,13 @@ public class SecurityController extends BaseController {
      * @throws Exception if session access fails unexpectedly
      */
     @GetMapping(value = "/authenticate/session")
+    @SecurityRequirement(name = "bearerAuth")  // optional; matches bak
+    @Operation(summary = "Return the current authenticated user (session cookie or Authorization Bearer app JWT).", tags = {
+        "security"
+    }, responses = {
+        @ApiResponse(responseCode = "200", description = "Authenticated user"),
+        @ApiResponse(responseCode = "401", description = "Unauthorized")
+    })
     public ResponseEntity<User> authenticateSession(final HttpServletRequest httpRequest) throws Exception {
 
         try {
@@ -147,6 +158,7 @@ public class SecurityController extends BaseController {
      * @throws Exception if handler resolution fails unexpectedly
      */
     @GetMapping(value = "/authenticate/callback")
+    @Hidden
     public ResponseEntity<Void> authenticateCallback(@RequestParam(required = false) final String code,
         @RequestParam(name = "error", required = false) final String error,
         @RequestParam(name = "error_description", required = false) final String errorDescription, @RequestParam(required = false) final String state,
@@ -202,6 +214,7 @@ public class SecurityController extends BaseController {
      * @throws Exception if building the redirect URL fails unexpectedly
      */
     @GetMapping(value = "/authenticate/login")
+    @Hidden
     public ResponseEntity<Void> authenticateLogin(@RequestParam(required = false) final String returnUrl, final HttpServletRequest httpRequest)
         throws Exception {
 
@@ -245,6 +258,7 @@ public class SecurityController extends BaseController {
      * @throws Exception if building the redirect URL fails unexpectedly
      */
     @GetMapping(value = "/authenticate/logout")
+    @Hidden
     public ResponseEntity<Void> authenticateLogout(final HttpServletRequest httpRequest) throws Exception {
 
         clearBrowserAuthSession(httpRequest);
@@ -259,13 +273,46 @@ public class SecurityController extends BaseController {
     }
 
     /**
+     * Logout the authenticated user.
+     *
+     * @param userName the user name
+     * @return the user
+     * @throws Exception the exception
+     */
+    @RequestMapping(method = RequestMethod.POST, value = "/logout/{userName}")
+    @Hidden
+    @Operation(summary = "Log out the authenticated user. This call requires authentication", tags = {
+        "security"
+    }, responses = {
+        @ApiResponse(responseCode = "200", description = "Successful logout")
+    })
+    @Parameters({
+        @Parameter(name = "userName", description = "User name to log out", required = true)
+    })
+    @RecordMetric
+    public @ResponseBody ResponseEntity<Void> logout(@PathVariable(value = "userName", required = true) final String userName) throws Exception {
+
+        try (final SecurityService securityService = new SecurityService()) {
+
+            final String authToken = getJwt(request);
+            securityService.logout(userName, authToken);
+
+            return new ResponseEntity<>(new HttpHeaders(), HttpStatus.OK);
+
+        } catch (final Exception e) {
+            handleException(e);
+            return null;
+        }
+    }
+
+    /**
      * Best-effort clear of browser session state used by login (user object, OAuth state, app JWT maps). Does not throw if there is no session.
      *
      * @param httpRequest current request
      */
     private static void clearBrowserAuthSession(final HttpServletRequest httpRequest) {
 
-        final jakarta.servlet.http.HttpSession session = httpRequest.getSession(false);
+        final HttpSession session = httpRequest.getSession(false);
         if (session == null) {
             return;
         }
@@ -461,35 +508,4 @@ public class SecurityController extends BaseController {
         return URLEncoder.encode(s, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
-    /**
-     * Logout the authenticated user.
-     *
-     * @param userName the user name
-     * @return the user
-     * @throws Exception the exception
-     */
-    @RequestMapping(method = RequestMethod.POST, value = "/logout/{userName}")
-    @Operation(summary = "Log out the authenticated user. This call requires authentication", tags = {
-        "security"
-    }, responses = {
-        @ApiResponse(responseCode = "200", description = "Successful logout")
-    })
-    @Parameters({
-        @Parameter(name = "userName", description = "User name to log out", required = true)
-    })
-    @RecordMetric
-    public @ResponseBody ResponseEntity<Void> logout(@PathVariable(value = "userName", required = true) final String userName) throws Exception {
-
-        try (final SecurityService securityService = new SecurityService()) {
-
-            final String authToken = getJwt(request);
-            securityService.logout(userName, authToken);
-
-            return new ResponseEntity<>(new HttpHeaders(), HttpStatus.OK);
-
-        } catch (final Exception e) {
-            handleException(e);
-            return null;
-        }
-    }
 }
