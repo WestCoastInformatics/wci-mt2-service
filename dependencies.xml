@@ -2,35 +2,26 @@
 <suppressions
 	xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
 
-	<!-- Consul/Vault config clients are CPE-matched to spring_cloud_config (Config Server).
-	     CVEs below are Config Server issues (monitor webhook, git/svn basedir, native repo, GSM). -->
-	<suppress>
+	<!-- DOMPurify is bundled inside swagger-ui; no webjar yet ships 3.5.0+
+	     (swagger-api/swagger-ui#11171 still open as of 2026-12-09).
+	     These CVEs need SAFE_FOR_TEMPLATES + template-engine reparse; not the
+	     path used by authenticated swagger-ui here. Remove when swagger-ui
+	     bundles DOMPurify >= 3.5.0. -->
+	<suppress until="2027-03-01Z">
 		<notes><![CDATA[
-		False positive: spring-cloud-consul-config is not Spring Cloud Config Server.
+		No swagger-ui release yet with DOMPurify 3.5.0 (fixes CVE-2026-144292 / CVE-2026-140391).
 		]]></notes>
-		<packageUrl regex="true">^pkg:maven/org\.springframework\.cloud/spring-cloud-consul-config@.*$</packageUrl>
-		<cpe>cpe:/a:vmware:spring_cloud_config</cpe>
+		<packageUrl regex="true">^pkg:maven/org\.webjars/swagger-ui@.*$</packageUrl>
+		<cve>CVE-2026-144292</cve>
+		<cve>CVE-2026-140391</cve>
 	</suppress>
-	<suppress>
+	<suppress until="2027-03-01Z">
 		<notes><![CDATA[
-		False positive: spring-cloud-starter-consul-config is not Spring Cloud Config Server.
+		Same DOMPurify CVEs reported against JS extracted from swagger-ui jar.
 		]]></notes>
-		<packageUrl regex="true">^pkg:maven/org\.springframework\.cloud/spring-cloud-starter-consul-config@.*$</packageUrl>
-		<cpe>cpe:/a:vmware:spring_cloud_config</cpe>
-	</suppress>
-	<suppress>
-		<notes><![CDATA[
-		False positive: spring-cloud-starter-vault-config is not Spring Cloud Config Server.
-		]]></notes>
-		<packageUrl regex="true">^pkg:maven/org\.springframework\.cloud/spring-cloud-starter-vault-config@.*$</packageUrl>
-		<cpe>cpe:/a:vmware:spring_cloud_config</cpe>
-	</suppress>
-	<suppress>
-		<notes><![CDATA[
-		False positive: spring-cloud-vault-config is not Spring Cloud Config Server.
-		]]></notes>
-		<packageUrl regex="true">^pkg:maven/org\.springframework\.cloud/spring-cloud-vault-config@.*$</packageUrl>
-		<cpe>cpe:/a:vmware:spring_cloud_config</cpe>
+		<packageUrl regex="true">^pkg:javascript/DOMPurify@.*$</packageUrl>
+		<cve>CVE-2026-144292</cve>
+		<cve>CVE-2026-140391</cve>
 	</suppress>
 
 </suppressions>
