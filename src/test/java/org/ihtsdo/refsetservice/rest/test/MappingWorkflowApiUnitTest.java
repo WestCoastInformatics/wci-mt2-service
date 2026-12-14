@@ -29,7 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.http.MediaType;
@@ -100,8 +100,7 @@ public class MappingWorkflowApiUnitTest extends BaseTest {
 
         try (MappingWorkflowTestFixtures.Context context = MappingWorkflowTestFixtures.Context.createInEdit()) {
             final MappingWorkflow assigned = workflowUtil.updateWorkflow(context.getMapSet().getId(), MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE,
-                MappingWorkflowAction.ASSIGN, "Assigning to someone else as a Lead", context.getLeadUser(),
-                context.getOtherSpecialistMapUser().getId());
+                MappingWorkflowAction.ASSIGN, "Assigning to someone else as a Lead", context.getLeadUser(), context.getOtherSpecialistMapUser().getId());
 
             assertEquals(MapWorkflowStatus.EDITING_IN_PROGRESS, assigned.getWorkflowStatus());
             assertEquals(context.getOtherSpecialistUser().getUserName(), assigned.getAssignedUser());
@@ -120,8 +119,7 @@ public class MappingWorkflowApiUnitTest extends BaseTest {
             context.setWorkflowStatus(MapWorkflowStatus.REVIEW_NEEDED);
 
             final MappingWorkflow reviewing = workflowUtil.updateWorkflow(context.getMapSet().getId(), MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE,
-                MappingWorkflowAction.START_REVIEW, "Start review for another lead", context.getLeadUser(),
-                context.getAdminMapUser().getId());
+                MappingWorkflowAction.START_REVIEW, "Start review for another lead", context.getLeadUser(), context.getAdminMapUser().getId());
 
             assertEquals(MapWorkflowStatus.REVIEW_IN_PROGRESS, reviewing.getWorkflowStatus());
             assertEquals(context.getAdminUser().getUserName(), reviewing.getAssignedUser());
@@ -139,8 +137,8 @@ public class MappingWorkflowApiUnitTest extends BaseTest {
         try (MappingWorkflowTestFixtures.Context context = MappingWorkflowTestFixtures.Context.createInEdit()) {
             context.setWorkflowStatus(MapWorkflowStatus.PUBLISHED);
 
-            workflowUtil.updateWorkflow(context.getMapSet().getId(), MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE,
-                MappingWorkflowAction.ASSIGN, "Assigned", context.getSpecialistUser());
+            workflowUtil.updateWorkflow(context.getMapSet().getId(), MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE, MappingWorkflowAction.ASSIGN, "Assigned",
+                context.getSpecialistUser());
             final MappingWorkflow released = workflowUtil.updateWorkflow(context.getMapSet().getId(), MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE,
                 MappingWorkflowAction.RELEASE, "Unassigned", context.getSpecialistUser());
 
@@ -242,6 +240,41 @@ public class MappingWorkflowApiUnitTest extends BaseTest {
     }
 
     /**
+     * Saving mapping content puts the concept on the current user's dashboard without a workflow transition.
+     *
+     * @throws Exception the exception
+     */
+    @Test
+    public void testContentEditAppearsInRecentlyModifiedWorkflows() throws Exception {
+
+        try (MappingWorkflowTestFixtures.Context context = MappingWorkflowTestFixtures.Context.createInEdit()) {
+            context.setWorkflowAssignedTo(context.getSpecialistUser().getUserName());
+
+            final ResultList<MappingWorkflow> before = workflowUtil.getRecentlyModifiedWorkflows(context.getSpecialistUser(), null);
+            assertEquals(0, before.getTotal());
+
+            final Mapping mapping = new Mapping();
+            mapping.setCode(MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE);
+            mapping.setName("Content edit");
+            workflowUtil.updateMappings(context.getMapSet().getId(), Collections.singletonList(mapping), context.getSpecialistUser());
+
+            final ResultList<MappingWorkflow> after =
+                workflowUtil.getRecentlyModifiedWorkflows(context.getSpecialistUser(), "limit=10&sort=modified&sortAscending=false");
+            assertEquals(1, after.getTotal());
+            assertEquals(MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE, after.getItems().get(0).getSourceConceptCode());
+            assertEquals(context.getSpecialistUser().getUserName(), after.getItems().get(0).getModifiedBy());
+            assertEquals(MapWorkflowStatus.EDITING_IN_PROGRESS, after.getItems().get(0).getWorkflowStatus());
+
+            final List<MappingWorkflowHistory> history =
+                workflowUtil.getWorkflowHistory(context.getMapSet().getId(), MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE, context.getSpecialistUser());
+            assertThat(history).isEmpty();
+
+            final ResultList<MappingWorkflow> otherUser = workflowUtil.getRecentlyModifiedWorkflows(context.getOtherSpecialistUser(), null);
+            assertEquals(0, otherUser.getTotal());
+        }
+    }
+
+    /**
      * Test lead may save mapping data while assigned for review; phase stays REVIEW_IN_PROGRESS.
      *
      * @throws Exception the exception
@@ -256,8 +289,7 @@ public class MappingWorkflowApiUnitTest extends BaseTest {
             mapping.setCode(MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE);
             mapping.setName("Lead review edit");
 
-            final List<Mapping> updated =
-                workflowUtil.updateMappings(context.getMapSet().getId(), Collections.singletonList(mapping), context.getLeadUser());
+            final List<Mapping> updated = workflowUtil.updateMappings(context.getMapSet().getId(), Collections.singletonList(mapping), context.getLeadUser());
 
             assertThat(MappingWorkflowTestHandler.wasUpdateCalled()).isTrue();
             assertEquals("Lead review edit", updated.get(0).getName());
@@ -510,8 +542,8 @@ public class MappingWorkflowApiUnitTest extends BaseTest {
 
         try (MappingWorkflowTestFixtures.Context context = MappingWorkflowTestFixtures.Context.createInEdit()) {
             MappingWorkflowTestHandler.markConceptMissingFromMapSet("998877665");
-            workflowUtil.getWorkflowBulkExpectNotFound(context.getMapSet().getId(),
-                Arrays.asList(MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE, "998877665"), context.getSpecialistUser());
+            workflowUtil.getWorkflowBulkExpectNotFound(context.getMapSet().getId(), Arrays.asList(MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE, "998877665"),
+                context.getSpecialistUser());
         }
     }
 
@@ -563,8 +595,8 @@ public class MappingWorkflowApiUnitTest extends BaseTest {
             workflowUtil.updateWorkflow(context.getMapSet().getId(), MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE, MappingWorkflowAction.ASSIGN, "Assigned",
                 context.getSpecialistUser());
 
-            final ResultListMapping results = workflowUtil.getMappings(context.getMapSet().getId(), "workflowStatus=EDITING_IN_PROGRESS",
-                context.getSpecialistUser());
+            final ResultListMapping results =
+                workflowUtil.getMappings(context.getMapSet().getId(), "workflowStatus=EDITING_IN_PROGRESS", context.getSpecialistUser());
             assertEquals(1, results.getTotal());
             assertEquals(1, results.getItems().size());
             assertEquals(MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE, results.getItems().get(0).getCode());
@@ -587,14 +619,14 @@ public class MappingWorkflowApiUnitTest extends BaseTest {
             workflowUtil.updateWorkflow(context.getMapSet().getId(), MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE, MappingWorkflowAction.ASSIGN, "Assigned",
                 context.getSpecialistUser());
 
-            final ResultListMapping mine = workflowUtil.getMappings(context.getMapSet().getId(),
-                "assignedUser=" + context.getSpecialistUser().getUserName(), context.getSpecialistUser());
+            final ResultListMapping mine =
+                workflowUtil.getMappings(context.getMapSet().getId(), "assignedUser=" + context.getSpecialistUser().getUserName(), context.getSpecialistUser());
             assertEquals(1, mine.getTotal());
             assertEquals(MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE, mine.getItems().get(0).getCode());
             assertEquals(context.getSpecialistUser().getUserName(), mine.getItems().get(0).getMappingWorkflow().getAssignedUser());
 
-            final ResultListMapping byMapUserId = workflowUtil.getMappings(context.getMapSet().getId(),
-                "assignedUser=" + context.getSpecialistMapUser().getId(), context.getSpecialistUser());
+            final ResultListMapping byMapUserId =
+                workflowUtil.getMappings(context.getMapSet().getId(), "assignedUser=" + context.getSpecialistMapUser().getId(), context.getSpecialistUser());
             assertEquals(1, byMapUserId.getTotal());
             assertEquals(MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE, byMapUserId.getItems().get(0).getCode());
 
@@ -642,8 +674,8 @@ public class MappingWorkflowApiUnitTest extends BaseTest {
             workflowUtil.updateWorkflow(context.getMapSet().getId(), MappingWorkflowTestFixtures.SOURCE_CONCEPT_CODE, MappingWorkflowAction.ASSIGN, "Assigned",
                 context.getSpecialistUser());
 
-            final ResultListMapping results = workflowUtil.getMappings(context.getMapSet().getId(), "workflowStatus=REVIEW_NEEDED",
-                context.getSpecialistUser());
+            final ResultListMapping results =
+                workflowUtil.getMappings(context.getMapSet().getId(), "workflowStatus=REVIEW_NEEDED", context.getSpecialistUser());
             assertEquals(0, results.getTotal());
             assertEquals(0, results.getItems().size());
         }

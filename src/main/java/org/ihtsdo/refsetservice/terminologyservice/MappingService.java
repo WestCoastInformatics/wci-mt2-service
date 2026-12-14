@@ -11,7 +11,9 @@ package org.ihtsdo.refsetservice.terminologyservice;
 
 import java.io.File;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.ihtsdo.refsetservice.handler.TerminologyServerHandler;
 import org.ihtsdo.refsetservice.model.MapProject;
@@ -20,8 +22,8 @@ import org.ihtsdo.refsetservice.model.Mapping;
 import org.ihtsdo.refsetservice.model.MappingExportRequest;
 import org.ihtsdo.refsetservice.model.ResultListMapping;
 import org.ihtsdo.refsetservice.model.User;
+import org.ihtsdo.refsetservice.service.TerminologyService;
 import org.ihtsdo.refsetservice.util.HandlerUtility;
-import org.ihtsdo.refsetservice.util.PropertyUtility;
 import org.ihtsdo.refsetservice.util.SearchParameters;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,35 +32,22 @@ import org.springframework.web.multipart.MultipartFile;
 /**
  * Service class to get refset member concept information from a terminology
  * service.
- */
-/**
- * @author jesseefron
  *
+ * @author jesseefron
  */
 public final class MappingService {
 
     /** The Constant LOG. */
     private static final Logger LOG = LoggerFactory.getLogger(MappingService.class);
 
-    /** The terminology handler. */
-    private static TerminologyServerHandler terminologyHandler;
+    /**
+     *  The terminology handler.
+     *
+     * @return the terminology handler
+     */
+    private static TerminologyServerHandler getTerminologyHandler() {
 
-    static {
-
-        // Instantiate terminology handler
-        try {
-            String key = "terminology.handler";
-            String handlerName = PropertyUtility.getProperty(key);
-            if (handlerName.isEmpty()) {
-                throw new Exception("terminology.handler expected and does not exist.");
-            }
-
-            terminologyHandler = HandlerUtility.newStandardHandlerInstanceWithConfiguration(key, handlerName, TerminologyServerHandler.class);
-
-        } catch (Exception e) {
-            LOG.error("Failed to initialize terminology.handler - serious error", e);
-            terminologyHandler = null;
-        }
+        return HandlerUtility.getOrCreateTerminologyHandler();
     }
 
     /**
@@ -127,7 +116,7 @@ public final class MappingService {
         if (mapSet == null) {
             throw new IllegalArgumentException("MapSet from database is required for getMappings. No fallback.");
         }
-        return terminologyHandler.getMappings(branch, mapSet, searchParameters, filter, showOverriddenEntries, conceptCodes, restrictToConceptCodes,
+        return getTerminologyHandler().getMappings(branch, mapSet, searchParameters, filter, showOverriddenEntries, conceptCodes, restrictToConceptCodes,
             excludeConceptCodes);
     }
 
@@ -141,10 +130,26 @@ public final class MappingService {
      * @return the mapping
      * @throws Exception the exception
      */
-    public static Mapping getMapping(final String branch, final String conceptCode, final boolean showOverriddenEntries,
+    public static Mapping getMapping(final String branch, final String conceptCode, final boolean showOverriddenEntries, final MapSet mapSet) throws Exception {
+
+        return getMapping(branch, conceptCode, showOverriddenEntries, false, mapSet);
+    }
+
+    /**
+     * Returns the mapping.
+     *
+     * @param branch the branch
+     * @param conceptCode the concept code
+     * @param showOverriddenEntries the show overridden entries
+     * @param includeInactive when true, return active and inactive members from the International module and the edition module
+     * @param mapSet the map set
+     * @return the mapping
+     * @throws Exception the exception
+     */
+    public static Mapping getMapping(final String branch, final String conceptCode, final boolean showOverriddenEntries, final boolean includeInactive,
         final MapSet mapSet) throws Exception {
 
-        return terminologyHandler.getMapping(branch, conceptCode, showOverriddenEntries, mapSet);
+        return getTerminologyHandler().getMapping(branch, conceptCode, showOverriddenEntries, includeInactive, mapSet);
     }
 
     /**
@@ -160,7 +165,7 @@ public final class MappingService {
     public static List<Mapping> createMappings(final MapProject mapProject, final String branch, final String mapSetCode, final List<Mapping> mappings)
         throws Exception {
 
-        return terminologyHandler.createMappings(mapProject, branch, mapSetCode, mappings);
+        return getTerminologyHandler().createMappings(mapProject, branch, mapSetCode, mappings);
     }
 
     /**
@@ -178,7 +183,34 @@ public final class MappingService {
     public static List<Mapping> updateMappings(final MapProject mapProject, final String branch, final String mapSetCode, final List<Mapping> mapping,
         final MapSet mapSet, final User user) throws Exception {
 
-        return terminologyHandler.updateMappings(mapProject, branch, mapSetCode, mapping, mapSet, user);
+        final Set<String> changedConceptCodes = new LinkedHashSet<>();
+        MappingContentChanges.begin(changedConceptCodes);
+        final List<Mapping> updated;
+        try {
+            updated = getTerminologyHandler().updateMappings(mapProject, branch, mapSetCode, mapping, mapSet, user);
+        } finally {
+            MappingContentChanges.end();
+        }
+        recordContentEdits(mapSet, user, changedConceptCodes);
+        return updated;
+    }
+
+    /**
+     * Stamp workflow rows for concepts whose mapping content was written, so they appear on the dashboard.
+     *
+     * @param mapSet the map set
+     * @param user the acting user
+     * @param changedConceptCodes source concept codes that were written
+     * @throws Exception the exception
+     */
+    private static void recordContentEdits(final MapSet mapSet, final User user, final Set<String> changedConceptCodes) throws Exception {
+
+        if (changedConceptCodes == null || changedConceptCodes.isEmpty()) {
+            return;
+        }
+        try (final TerminologyService service = new TerminologyService()) {
+            MappingWorkflowService.recordContentEdits(service, user, mapSet, changedConceptCodes);
+        }
     }
 
     /**
@@ -197,10 +229,9 @@ public final class MappingService {
         if (mapSet == null) {
             throw new IllegalArgumentException("MapSet from database is required for exportMappings. No fallback.");
         }
-        return terminologyHandler.exportMappings(branch, mapSetCode, mappingExportRequest, mapSet);
+        return getTerminologyHandler().exportMappings(branch, mapSetCode, mappingExportRequest, mapSet);
     }
 
-    
     /**
      * Import mappings.
      *
@@ -212,9 +243,10 @@ public final class MappingService {
      * @return the imported mappings
      * @throws Exception the exception
      */
-	public static List<Mapping> importMappings(MapProject mapProject, String branch, MultipartFile mappingFile, MapSet mapSet, User user) throws Exception {
+    public static List<Mapping> importMappings(final MapProject mapProject, final String branch, final MultipartFile mappingFile, final MapSet mapSet,
+        final User user) throws Exception {
 
-		return terminologyHandler.importMappings(mapProject, branch, mappingFile, mapSet, user);
-	}
-    
+        return getTerminologyHandler().importMappings(mapProject, branch, mappingFile, mapSet, user);
+    }
+
 }
